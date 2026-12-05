@@ -85,16 +85,38 @@ load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 
 exports_files(["system_dlkm.modules.load"])
 
-copy_to_dist_dir(
-    name = "mt6878_dist",
-    data = [
+load(":mt6878_dist_files.bzl", "MT6878_DIST_FILES")
+
+genrule(
+    name = "mt6878_dist_filtered",
+    srcs = [
         ":mgk_64_k61.user",
         ":mgk_64_k61_customer_modules_install.user",
         ":system_dlkm.modules.load",
         ":mgk_64_k61_kernel_aarch64.user",
     ],
+    outs = ["dist/" + f for f in MT6878_DIST_FILES],
+    cmd = """
+        out=$$(dirname $$(echo $(OUTS) | cut -d' ' -f1))
+        want=" "
+        for o in $(OUTS); do want="$$want$$(basename $$o) "; done
+        for f in $(locations :mgk_64_k61.user) \
+                 $(locations :mgk_64_k61_customer_modules_install.user) \
+                 $(locations :system_dlkm.modules.load) \
+                 $(locations :mgk_64_k61_kernel_aarch64.user); do
+            [ -f $$f ] || continue
+            b=$$(basename $$f)
+            case "$$want" in
+                *" $$b "*) cp -f $$f $$out/$$b; chmod u+w $$out/$$b ;;
+            esac
+        done
+    """,
+)
+
+copy_to_dist_dir(
+    name = "mt6878_dist",
+    data = [":mt6878_dist_filtered"],
     flat = True,
-    allow_duplicate_filenames = True,
 )
 
 copy_to_dist_dir(
