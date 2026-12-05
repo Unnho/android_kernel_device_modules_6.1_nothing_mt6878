@@ -51,7 +51,6 @@ unsigned int g_level = 0;
 #define REGFLAG_END_OF_TABLE 0xFFFD
 
 unsigned int lcm_vdc_state = 0;
-unsigned int lcm_hbmoff_state = 0;
 extern unsigned int lcm_now_state;
 static struct lcm *g_ctx = NULL;
 extern unsigned int is_support_write_key;
@@ -139,13 +138,6 @@ static struct LCM_mtk_setting_table cmd_tb[] = {
 	{2, {0xF7, 0x0B}},
 };
 
-static struct LCM_mtk_setting_table elvss_cmd_tb[] = {
-	{3, {0xF0, 0x5A, 0x5A}},
-	{4, {0xB0, 0x00, 0x0C, 0xB2}},
-	{2, {0xB2, 0x20}},
-	{3, {0xF0, 0xA5, 0xA5}},
-};
-
 static struct LCM_mtk_setting_table vdc_on_cmd_tb[] = {
 	{3, {0xF0, 0x5A, 0x5A}},
 	{4, {0xB0, 0x00, 0x89, 0xB1}},
@@ -178,13 +170,6 @@ static int samsung_set_backlight_pack(void *dsi, dcs_write_gce_pack cb,
 
 	if (level > 4096)
 		level = 4096;
-
-	if (lcm_hbmoff_state == 1) {
-		cmd_cnt = sizeof(elvss_cmd_tb) / sizeof(struct LCM_mtk_setting_table);
-		panel_send_pack_cmd(dsi, elvss_cmd_tb, cmd_cnt, cb, handle);
-		pr_info("%s set elvssdly off\n", __func__);
-		lcm_hbmoff_state = 0;
-	}
 
 	if (level > 4090 && !lcm_vdc_state) {
 		cmd_cnt = sizeof(vdc_on_cmd_tb) / sizeof(struct LCM_mtk_setting_table);
@@ -512,22 +497,25 @@ static struct LCM_mtk_setting_table elvssdly_cmd_tb[] = {
 	{3, {0xF0, 0xA5, 0xA5}},
 };
 
-static struct LCM_mtk_setting_table hbm_code_cmd_tb[] = {
-	{2, {0x53, 0xE0}},
-	{3, {0x51, 0x05, 0xF4}},
-	{2, {0xF7, 0x0B}},
-};
-
-static struct LCM_mtk_setting_table backlight_code_cmd_tb[] = {
+/*
+ * Restore ELVSS delay and backlight in the same HBM-off command package.
+ * Waiting for another brightness update leaves the fingerprint setting active
+ * indefinitely at a fixed brightness, or lets that update reset it mid-scan.
+ */
+static struct LCM_mtk_setting_table hbm_restore_cmd_tb[] = {
+	{3, {0xF0, 0x5A, 0x5A}},
+	{4, {0xB0, 0x00, 0x0C, 0xB2}},
+	{2, {0xB2, 0x20}},
 	{2, {0x53, 0x20}},
 	{3, {0x51, 0x05, 0xF4}},
 	{2, {0xF7, 0x0B}},
+	{3, {0xF0, 0xA5, 0xA5}},
 };
 
 static int panel_set_hbm_pack(struct drm_panel *panel, void *dsi, dcs_write_gce_pack cb,
 		void *handle, bool en)
 {
-		struct lcm *ctx = panel_to_lcm(panel);
+	struct lcm *ctx = panel_to_lcm(panel);
 	unsigned int level = 0xff;
 	int cmd_cnt = 0;
 
@@ -544,21 +532,18 @@ static int panel_set_hbm_pack(struct drm_panel *panel, void *dsi, dcs_write_gce_
 		panel_send_pack_cmd(dsi, elvssdly_cmd_tb, cmd_cnt, cb, handle);
 		pr_info("[LCM]hbm, set to hbm bl!\n");
 	} else {
-		lcm_hbmoff_state = 1;
 		if (g_level > 0x7FF) {
 			level = g_level - 0x800;
-			hbm_code_cmd_tb[1].para_list[1] = (level>>8)&0xf;
-			hbm_code_cmd_tb[1].para_list[2] = (level)&0xff;
-			cmd_cnt = sizeof(hbm_code_cmd_tb) / sizeof(struct LCM_mtk_setting_table);
-			panel_send_pack_cmd(dsi, hbm_code_cmd_tb, cmd_cnt, cb, handle);
-			pr_info("[LCM]hbm, restore hbm bl:%d\n",g_level);
+			hbm_restore_cmd_tb[3].para_list[1] = 0xE0;
 		} else {
-			backlight_code_cmd_tb[1].para_list[1]  = (g_level>>8)&0xf;
-			backlight_code_cmd_tb[1].para_list[2]  = (g_level)&0xff;
-			cmd_cnt = sizeof(backlight_code_cmd_tb) / sizeof(struct LCM_mtk_setting_table);
-			panel_send_pack_cmd(dsi, backlight_code_cmd_tb, cmd_cnt, cb, handle);
-			pr_info("[LCM]hbm, restore normal bl:%d\n",g_level);
+			level = g_level;
+			hbm_restore_cmd_tb[3].para_list[1] = 0x20;
 		}
+		hbm_restore_cmd_tb[4].para_list[1] = (level >> 8) & 0xF;
+		hbm_restore_cmd_tb[4].para_list[2] = level & 0xFF;
+		cmd_cnt = ARRAY_SIZE(hbm_restore_cmd_tb);
+		panel_send_pack_cmd(dsi, hbm_restore_cmd_tb, cmd_cnt, cb, handle);
+		pr_info("[LCM]hbm, restore bl:%d\n", g_level);
 	}
 
 	ctx->hbm_en = en;
