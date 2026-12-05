@@ -1843,7 +1843,7 @@ struct tetris_hbm_transaction {
 	struct mtk_drm_crtc *crtc;
 	u32 seq, hbm, fps, markers;
 	u64 queued_ns;
-	int status;
+	int status, diagnostic_error;
 	bool pending, quarantined, marker_error, frame_armed;
 	const char *phase;
 	struct tetris_hbm_scan_snapshot scan;
@@ -2218,12 +2218,18 @@ static void tetris_hbm_transaction_complete(struct mtk_drm_crtc *crtc,
 	slot = rec - tetris_hbm_transactions;
 	words = mtk_get_gce_backup_slot_va(crtc, DISP_SLOT_TETRIS_HBM_TIMING(slot));
 	dma_rmb();
-	rec->status = error ? error : (rec->marker_error ||
+	rec->status = error;
+	rec->diagnostic_error = rec->marker_error ||
 		rec->markers != TETRIS_HBM_MARKERS_ALL ||
 		READ_ONCE(words[0]) != rec->seq || READ_ONCE(words[1]) != rec->seq ?
-		-ENODATA : 0);
-	/* Incomplete/error packets may still own DMA: never recycle their slot. */
-	rec->quarantined = rec->status != 0;
+		-ENODATA : 0;
+	/*
+	 * A successful CMDQ callback releases DMA ownership even if a diagnostic
+	 * marker was skipped. Quarantining that case exhausts the bounded journal
+	 * and disables frame sequencing for every later scan. Failed packets may
+	 * still own DMA and must retain their slot.
+	 */
+	rec->quarantined = error != 0;
 	rec->pending = false;
 	rec->owner = NULL;
 	pkt->user_priv = NULL;
@@ -2250,7 +2256,7 @@ ssize_t mtk_crtc_tetris_hbm_timing_dump(struct mtk_drm_crtc *crtc, char *buf)
 	scan_ms = scan.expires_ns > now ? div_u64(scan.expires_ns - now, NSEC_PER_MSEC) : 0;
 	spin_unlock_irqrestore(&tetris_hbm_lock, flags);
 	len += scnprintf(buf + len, PAGE_SIZE - len,
-		"version=3 dropped=%u bl_request=%u scan_token=%llu scan_mode=%u "
+		"version=4 dropped=%u bl_request=%u scan_token=%llu scan_mode=%u "
 		"scan_ms=%llu scan_pending=%u scan_latched=%u\n",
 		dropped, bl_request, scan.token, scan.mode, scan_ms,
 		scan.pending, scan.stock_latched);
@@ -2262,11 +2268,12 @@ ssize_t mtk_crtc_tetris_hbm_timing_dump(struct mtk_drm_crtc *crtc, char *buf)
 			continue;
 		len += scnprintf(buf + len, PAGE_SIZE - len,
 			"seq=%u hbm=%u fps=%u status=%s error=%d phase=%s "
-			"pre_error=%d cmd_error=%d\n",
+			"pre_error=%d cmd_error=%d diagnostic_error=%d markers=%x marker_error=%u\n",
 			rec->seq, rec->hbm, rec->fps,
 			rec->pending ? "pending" : (rec->status ? "error" : "complete"),
 			rec->status, rec->phase,
-			rec->frame_result.pre_error, rec->frame_result.cmd_error);
+			rec->frame_result.pre_error, rec->frame_result.cmd_error,
+			rec->diagnostic_error, rec->markers, rec->marker_error);
 	}
 	return len;
 }
