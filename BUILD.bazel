@@ -5,9 +5,9 @@ package(
 )
 
 
-load("//build/bazel_mgk_rules:mgk.bzl", "define_mgk")
+load("//vendor/nothing/mt6878-device-modules/mgk:mgk.bzl", "define_mgk")
 
-mgk_kmi_symbol_list = "//kernel-6.1:android/abi_gki_aarch64_mtk"
+mgk_kmi_symbol_list = "//vendor/nothing/mt6878:android/abi_gki_aarch64_mtk"
 
 filegroup(
         name = "mgk_configs",
@@ -32,7 +32,7 @@ filegroup(
 )
 
 # mgk_64_k61
-load("//kernel_device_modules-6.1:kernel/kleaf/mgk_64_k61.bzl",
+load("//vendor/nothing/mt6878-device-modules:kernel/kleaf/mgk_64_k61.bzl",
      "mgk_64_k61_defconfig",
      "mgk_64_k61_kleaf_modules",
      "mgk_64_k61_kleaf_eng_modules",
@@ -72,6 +72,33 @@ define_mgk(
     device_user_modules = mgk_64_k61_device_user_modules,
     platform_device_user_modules = mgk_64_k61_platform_device_user_modules,
     symbol_list = mgk_kmi_symbol_list,
-    dtb_files = ["mt6878.dtb"],
+    dtb_files = [
+        "mt6878.dtb",
+        "k6878v1_64_tetris.dtbo",
+        "k6878v1_64_galaga.dtbo",
+        "k6878v1_64_galaxian.dtbo",
+    ],
 )
 
+
+load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
+
+exports_files(["system_dlkm.modules.load"])
+
+copy_to_dist_dir(
+    name = "mt6878_dist",
+    data = [
+        ":mgk_64_k61.user",
+        ":mgk_64_k61_customer_modules_install.user",
+        ":system_dlkm.modules.load",
+        ":mgk_64_k61_kernel_aarch64.user",
+    ],
+    flat = True,
+    allow_duplicate_filenames = True,
+)
+
+copy_to_dist_dir(
+    name = "mt6878_uapi_headers_dist",
+    data = [":mgk_64_k61.user_uapi_headers"],
+    flat = True,
+)

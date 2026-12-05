@@ -15,3 +15,8 @@ DTC_FLAGS += -@
 
 dtb-$(CONFIG_ARCH_MEDIATEK) += \
 	mt6878.dtb 
+
+dtb-$(CONFIG_ARCH_MEDIATEK) += \
+	k6878v1_64_tetris.dtbo \
+	k6878v1_64_galaga.dtbo \
+	k6878v1_64_galaxian.dtbo
