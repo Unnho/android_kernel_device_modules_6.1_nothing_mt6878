@@ -8,7 +8,9 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 source = (HERE.parent / "mtk_basic_charger.c").read_text()
-methods = "\n".join((
+power = (HERE.parent / "mtk_charge_power.c").read_text()
+power = power[power.index("u32 mtk_charge_power_limit_mw("):power.index("static ssize_t charge_power_limit_show(")]
+methods = "\n".join((power,
     source[source.index("static bool is_typec_adapter("):
            source.index("static bool support_fast_charging(")],
     source[source.index("static int select_source_current_limit("):

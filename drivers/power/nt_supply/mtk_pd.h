@@ -155,6 +155,7 @@ struct mtk_pd {
 	bool is_enabled;
 
 	int enable_inductor_protect;
+	int power_voltage_mv;
 };
 
 extern int pd_hal_init_hardware(struct chg_alg_device *alg);

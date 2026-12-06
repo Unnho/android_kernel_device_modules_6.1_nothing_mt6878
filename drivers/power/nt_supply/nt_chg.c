@@ -17,6 +17,7 @@
 #endif
 #include <linux/pm.h>
 #include "mtk_charger.h"
+#include "mtk_charge_power.h"
 #include "mtk_battery.h"
 #include "mtk_pe5.h"
 #include "nt_usb_ts.h"
@@ -1796,7 +1797,7 @@ static void nt_set_camera_input_current(struct mtk_charger *info, u32 input_limi
 
 	/* Keep camera restores from replacing the bypass source/thermal budget. */
 	mutex_lock(&info->charger_lock);
-	managed = info->charge_bypass_requested;
+	managed = info->charge_bypass_requested || mtk_charge_power_limit_mw();
 	if (!managed)
 		charger_dev_set_input_current(info->chg1_dev, input_limit);
 	mutex_unlock(&info->charger_lock);

@@ -23,6 +23,7 @@
  *
  */
 #include <linux/init.h>		/* For init/exit macros */
+#include "mtk_charge_power.h"
 #include <linux/module.h>	/* For MODULE_ marcros  */
 #include <linux/fs.h>
 #include <linux/device.h>
@@ -376,19 +377,24 @@ int pd_hal_set_input_current(struct chg_alg_device *alg,
 	enum chg_idx chgidx, u32 ua)
 {
 	struct pd_hal *hal;
+	struct mtk_pd *pd;
+	int voltage_mv;
 
 	if (alg == NULL)
 		return -EINVAL;
 
 	hal = chg_alg_dev_get_drv_hal_data(alg);
-	charger_dev_set_input_current(hal->chg1_dev, ua);
+	if (mtk_charge_power_limit_mw()) {
+		pd = dev_get_drvdata(&alg->dev);
+		voltage_mv = max(pd_hal_get_vbus(alg) / 1000, pd->power_voltage_mv);
+		ua = mtk_charge_power_clamp_current(ua, voltage_mv);
+	}
 
 	if (chgidx == CHG1)
-		charger_dev_set_input_current(hal->chg1_dev, ua);
+		return charger_dev_set_input_current(hal->chg1_dev, ua);
 	else if (chgidx == CHG2)
-		charger_dev_set_input_current(hal->chg2_dev, ua);
-
-	return 0;
+		return charger_dev_set_input_current(hal->chg2_dev, ua);
+	return -EINVAL;
 }
 
 int pd_hal_vbat_mon_en(struct chg_alg_device *alg,
@@ -454,13 +460,33 @@ int pd_hal_set_adapter_cap(struct chg_alg_device *alg,
 	int mV, int mA)
 {
 	struct pd_hal *hal;
+	struct mtk_pd *pd;
+	u32 current_ua, limited_ua;
+	int ret;
 
 	if (alg == NULL)
 		return -EINVAL;
 
 	pd_dbg("%s %d %d\n", __func__, mV, mA);
 	hal = chg_alg_dev_get_drv_hal_data(alg);
-	return adapter_dev_set_cap(hal->adapter, MTK_PD, mV, mA);
+	pd = dev_get_drvdata(&alg->dev);
+	/* Lower ICL before raising VBUS; do not rely on the next manager tick. */
+	if (mtk_charge_power_limit_mw()) {
+		ret = charger_dev_get_input_current(hal->chg1_dev, &current_ua);
+		if (ret < 0)
+			return ret;
+		limited_ua = mtk_charge_power_clamp_current(current_ua,
+			max(mV, pd_hal_get_vbus(alg) / 1000));
+		if (limited_ua < current_ua) {
+			ret = charger_dev_set_input_current(hal->chg1_dev, limited_ua);
+			if (ret < 0)
+				return ret;
+		}
+	}
+	ret = adapter_dev_set_cap(hal->adapter, MTK_PD, mV, mA);
+	if (!ret)
+		pd->power_voltage_mv = mV;
+	return ret;
 }
 
 int pd_hal_is_charger_enable(struct chg_alg_device *alg,

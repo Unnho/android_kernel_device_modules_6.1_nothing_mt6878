@@ -8,6 +8,10 @@
 #include <errno.h>
 
 typedef uint32_t u32;
+typedef uint64_t u64;
+#define EXPORT_SYMBOL_GPL(n)
+#define div_u64(n,d) ((n)/(d))
+static u32 power_limit_mw;
 #define READ_ONCE(x) (x)
 #define WRITE_ONCE(x, v) ((x) = (v))
 #define min(a, b) ((a) < (b) ? (a) : (b))
@@ -78,6 +82,7 @@ static int charger_dev_set_input_current(struct charger_device *d, u32 current) 
 static struct mtk_charger info;
 static struct charger_device chip;
 static void fixture(void) {
+    power_limit_mw = 0;
     memset(&info, 0, sizeof(info)); memset(&chip, 0, sizeof(chip));
     info.chg1_dev = &chip; info.charger_lock = true;
     info.charge_bypass_requested = true; info.cmd_en_pp = true;
@@ -158,6 +163,10 @@ int main(void) {
     assert(update_power_path_current(&info) == -EIO);
     fixture(); chip.ignore_write = true;
     assert(update_power_path_current(&info) == -EIO && chip.input == 100000);
+    fixture(); power_limit_mw = 5000;
+    assert(!update_power_path_current(&info) && chip.input <= 950000);
+    info.chg_data[0].thermal_input_current_limit = 300000;
+    assert(!update_power_path_current(&info) && chip.input == 300000);
     puts("input-only policy: source, thermal, AICL, ownership and hardware errors passed");
     return 0;
 }

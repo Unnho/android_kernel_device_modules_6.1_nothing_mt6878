@@ -23,6 +23,7 @@
  *
  */
 #include <linux/init.h>		/* For init/exit macros */
+#include "mtk_charge_power.h"
 #include <linux/module.h>	/* For MODULE_ marcros  */
 #include <linux/fs.h>
 #include <linux/device.h>
@@ -461,6 +462,9 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 		pdata->input_current_limit = min(pdata->input_current_limit,pdata2->thermal_input_current_limit);
 	}
 done:
+	if (mtk_charge_power_limit_mw())
+		pdata->input_current_limit = mtk_charge_power_clamp_current(
+			pdata->input_current_limit, get_vbus(info));
 
 	ret = charger_dev_get_min_charging_current(info->chg1_dev, &ichg1_min);
 	if (ret != -EOPNOTSUPP && pdata->charging_current_limit < ichg1_min) {
@@ -571,6 +575,8 @@ static int update_power_path_current(struct mtk_charger *info)
 		if (!pd_connected && nt_chg && nt_chg->pre_aicl_limmit != -1)
 			limit = min(limit, nt_chg->pre_aicl_limmit);
 	}
+	if (mtk_charge_power_limit_mw())
+		limit = mtk_charge_power_clamp_current(limit, get_vbus(info));
 
 	ret = charger_dev_get_min_input_current(info->chg1_dev, &minimum);
 	if (ret < 0)
@@ -839,6 +845,9 @@ static int do_algorithm(struct mtk_charger *info)
 			alg = info->alg[i];
 			if (alg == NULL)
 				continue;
+			/* One buck input path accounts for the complete capped budget. */
+			if (mtk_charge_power_limit_mw() && strcmp(dev_name(&alg->dev), "pd"))
+				continue;
 
 			if (info->enable_fast_charging_indicator &&
 			    ((alg->alg_id & info->fast_charging_indicator) == 0))
@@ -948,7 +957,8 @@ static int do_algorithm(struct mtk_charger *info)
 				} else {
 					set_input_current_limit = NT_CHG_1500MA;
 				}
-				charger_dev_set_input_current(info->chg1_dev, set_input_current_limit);
+				charger_dev_set_input_current(info->chg1_dev,
+					mtk_charge_power_clamp_current(set_input_current_limit, get_vbus(info)));
 				if (g_nt_chg->count >= NT_CHG_CYCLE) {
 					g_nt_chg->count = NT_CHG_CYCLE;
 					chr_info("%s: Abnormal current for more than 20 times, used the input 1500mA!\n", __func__);

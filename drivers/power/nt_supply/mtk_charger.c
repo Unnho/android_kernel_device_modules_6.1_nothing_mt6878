@@ -23,6 +23,7 @@
  *
  */
 #include <linux/init.h>		/* For init/exit macros */
+#include "mtk_charge_power.h"
 #include <linux/module.h>	/* For MODULE_ marcros  */
 #include <linux/fs.h>
 #include <linux/device.h>
@@ -3629,9 +3630,11 @@ static int charger_routine_thread(void *arg)
 				if (!info->usb_disable_pp && !info->pd_disable_pp && info->cmd_en_pp) {
 					charger_dev_get_input_current(info->chg1_dev, &aicl);
 					if (info->usb_type == POWER_SUPPLY_USB_TYPE_DCP && aicl != 2000000)
-						charger_dev_set_input_current(info->chg1_dev, 2000000);
+						charger_dev_set_input_current(info->chg1_dev,
+							mtk_charge_power_clamp_current(2000000, get_vbus(info)));
 					if(info->usb_type == POWER_SUPPLY_USB_TYPE_CDP && aicl != 1500000)
-						charger_dev_set_input_current(info->chg1_dev, 1500000);
+						charger_dev_set_input_current(info->chg1_dev,
+							mtk_charge_power_clamp_current(1500000, get_vbus(info)));
 				}
 			}
 		}
@@ -4457,6 +4460,9 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	ret = mtk_charge_bypass_init(info);
 	if (ret)
 		chr_err("charge bypass interface unavailable: %d\n", ret);
+	ret = mtk_charge_power_init(info);
+	if (ret)
+		chr_err("charge power interface unavailable: %d\n", ret);
 	mtk_charger_get_atm_mode(info);
 
 	for (i = 0; i < CHGS_SETTING_MAX; i++) {
