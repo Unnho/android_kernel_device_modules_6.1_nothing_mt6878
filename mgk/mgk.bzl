@@ -230,11 +230,11 @@ def define_mgk(
                 srcs = select({
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_6.1"     : ["//vendor/nothing/mt6878:kernel_aarch64_sources".format("6.1")],
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_mainline": ["//vendor/nothing/mt6878:kernel_aarch64_sources".format("mainline")],
-                    "//conditions:default"                           : ["//kernel:kernel_aarch64_sources"],
+                    "//conditions:default"                           : ["//vendor/nothing/mt6878:kernel_aarch64_sources"],
                 }) + select({
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_6.1"     : ["//vendor/nothing/mt6878-device-modules:mgk_configs".format("6.1")],
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_mainline": ["//vendor/nothing/mt6878-device-modules:mgk_configs".format("mainline")],
-                    "//conditions:default"                           : ["//kernel:mgk_configs"],
+                    "//conditions:default"                           : ["//vendor/nothing/mt6878-device-modules:mgk_configs"],
                 }),
                 build_config = ":kernel_aarch64_{}_build_config.{}".format(name, build),
                 kconfig_ext = ":Kconfig.ext",
@@ -248,7 +248,7 @@ def define_mgk(
                 srcs = select({
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_6.1"     : ["//vendor/nothing/mt6878:kernel_aarch64_sources".format("6.1")],
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_mainline": ["//vendor/nothing/mt6878:kernel_aarch64_sources".format("mainline")],
-                    "//conditions:default"                           : ["//kernel:kernel_aarch64_sources"],
+                    "//conditions:default"                           : ["//vendor/nothing/mt6878:kernel_aarch64_sources"],
                 }) + [
                     ":{}_sources".format(name),
                 ],
@@ -330,7 +330,7 @@ def define_mgk(
                 data = select({
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_6.1"    : [":{}_kernel_aarch64.{}".format(name, build)],
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_mainline": [":{}_kernel_aarch64.{}".format(name, build)],
-                    "//conditions:default"                           : ["//kernel:kernel_aarch64.{}".format(build)],
+                    "//conditions:default"                           : [":{}_kernel_aarch64.{}".format(name, build)],
                 }) + [
                     ":{}.{}".format(name, build),
                     ":{}_internal_modules_install.{}".format(name, build),
@@ -387,7 +387,7 @@ def define_mgk(
                 data = select({
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_6.1"     : [":{}_kernel_aarch64.{}".format(name, build)],
                     "//vendor/nothing/mt6878-device-modules/mgk:kernel_version_mainline": [":{}_kernel_aarch64.{}".format(name, build)],
-                    "//conditions:default"                           : ["//kernel:kernel_aarch64.{}".format(build)],
+                    "//conditions:default"                           : [":{}_kernel_aarch64.{}".format(name, build)],
                 }) + [
                     ":{}.{}".format(name, build),
                     ":{}_customer_modules_install.{}".format(name, build),
