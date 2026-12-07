@@ -16,6 +16,7 @@
 #include "mtk_charger_algorithm_class.h"
 #include "mtk_pe5.h"
 #include "mtk_charger.h"
+#include "mtk_charge_power.h"
 
 static int log_level = PE50_INFO_LEVEL;
 module_param(log_level, int, 0644);
@@ -380,17 +381,23 @@ static u32 pe50_get_ita_pwr_lmt_by_vta(struct pe50_algo_info *info, u32 vta)
 {
 	struct pe50_algo_data *data = info->data;
 	struct pe50_ta_auth_data *auth_data = &data->ta_auth_data;
-	u32 ita_pwr_lmt;
+	u32 ita_pwr_lmt = data->ita_lmt;
 	/*if (!auth_data->pwr_lmt)*/
 	PE50_INFO("pwr_lmt(%d),pdp(%d)\n", auth_data->pwr_lmt, auth_data->pdp);
-	if (!auth_data->pwr_lmt || !auth_data->pdp)
-		return data->ita_lmt;
-
-	ita_pwr_lmt = precise_div(auth_data->pdp * 1000000, vta);
-	/* Round to nearest level */
-	if (auth_data->support_cc) {
-		ita_pwr_lmt /= auth_data->ita_step;
-		ita_pwr_lmt *= auth_data->ita_step;
+	if (auth_data->pwr_lmt && auth_data->pdp) {
+		ita_pwr_lmt = precise_div(auth_data->pdp * 1000000, vta);
+		/* Round to nearest level */
+		if (auth_data->support_cc) {
+			ita_pwr_lmt /= auth_data->ita_step;
+			ita_pwr_lmt *= auth_data->ita_step;
+		}
+	}
+	/* ITA includes the pumps and buck charger; never budget each separately. */
+	if (mtk_charge_power_limit_mw()) {
+		ita_pwr_lmt = mtk_charge_power_clamp_current(
+			ita_pwr_lmt * 1000, vta) / 1000;
+		if (auth_data->ita_step)
+			ita_pwr_lmt -= ita_pwr_lmt % auth_data->ita_step;
 	}
 	return min(ita_pwr_lmt, data->ita_lmt);
 }
@@ -825,6 +832,9 @@ static inline int pe50_get_ita_lmt(struct pe50_algo_info *info)
 	ita = min(ita, ita_lmt - desc->tta_curlmt[data->tta_level]);
 	ita = min(ita, ita_lmt - desc->tbat_curlmt[data->tbat_level]);
 	ita = min(ita, ita_lmt - desc->tdvchg_curlmt[data->tdvchg_level]);
+	if (ita > 0 && mtk_charge_power_limit_mw())
+		ita = mtk_charge_power_clamp_current(ita * 1000,
+			max(data->vta_setting, data->vta_measure)) / 1000;
 	PE50_INFO("ita(org,tta,tbat,tdvchg,prlmt,throt)=%d(%d,%d,%d,%d,%d,%d)\n",
 		 ita, ita_lmt, desc->tta_curlmt[data->tta_level],
 		 desc->tbat_curlmt[data->tbat_level],
@@ -3902,6 +3912,14 @@ static bool pe50_is_algo_waiver(struct chg_alg_device *alg)
 	return waiver;
 }
 
+static bool pe50_charge_power_supported(void)
+{
+	/* Authentication requests 5 V / 3 A before the PPS control loop starts. */
+	return !mtk_charge_power_limit_mw() ||
+		mtk_charge_power_clamp_current(PE50_ITA_INIT * 1000,
+			PE50_VTA_INIT) >= PE50_ITA_INIT * 1000;
+}
+
 static int pe50_is_algo_ready(struct chg_alg_device *alg)
 {
 	int ret = 0;
@@ -3910,6 +3928,10 @@ static int pe50_is_algo_ready(struct chg_alg_device *alg)
 	struct pe50_algo_data *data = info->data;
 	struct pe50_algo_desc *desc = info->desc;
 	struct pe50_ta_auth_data *auth_data = &data->ta_auth_data;
+
+	/* Do not latch a waiver: raising the cap must work without reconnecting. */
+	if (!pe50_charge_power_supported())
+		return ALG_TA_NOT_SUPPORT;
 
 	/*
 		if (algo_waiver_test)

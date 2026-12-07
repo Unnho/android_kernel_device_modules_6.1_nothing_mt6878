@@ -120,6 +120,13 @@ static bool is_typec_adapter(struct mtk_charger *info)
 	return false;
 }
 
+static bool charge_power_allows_algorithm(struct chg_alg_device *alg)
+{
+	/* Only these paths account for the complete capped adapter budget. */
+	return !mtk_charge_power_limit_mw() ||
+		alg->alg_id == PDC_ID || alg->alg_id == PE5_ID;
+}
+
 static bool support_fast_charging(struct mtk_charger *info)
 {
 	struct chg_alg_device *alg;
@@ -129,6 +136,8 @@ static bool support_fast_charging(struct mtk_charger *info)
 	for (i = 0; i < MAX_ALG_NO; i++) {
 		alg = info->alg[i];
 		if (alg == NULL)
+			continue;
+		if (!charge_power_allows_algorithm(alg))
 			continue;
 		if (info->enable_hv_charging != true)
 			return ret;
@@ -845,8 +854,7 @@ static int do_algorithm(struct mtk_charger *info)
 			alg = info->alg[i];
 			if (alg == NULL)
 				continue;
-			/* One buck input path accounts for the complete capped budget. */
-			if (mtk_charge_power_limit_mw() && strcmp(dev_name(&alg->dev), "pd"))
+			if (!charge_power_allows_algorithm(alg))
 				continue;
 
 			if (info->enable_fast_charging_indicator &&

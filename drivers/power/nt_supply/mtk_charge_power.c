@@ -57,8 +57,8 @@ static ssize_t charge_power_limit_store(struct device *dev,
 	if (value == power_limit_mw && !transition_error)
 		goto out;
 	WRITE_ONCE(power_limit_mw, value);
-	/* Direct-charge pumps cannot share a buck-only input budget. Switch to
-	 * standard USB/PD while capped; ordinary fast charging returns at zero.
+	/* Restart negotiation so a running algorithm cannot retain the previous
+	 * budget. Fixed PD and PE5/PPS enforce the new ceiling on their own path.
 	 */
 	if (info->charge_bypass_ready) {
 		for (i = 0; i < MAX_ALG_NO; i++) {
