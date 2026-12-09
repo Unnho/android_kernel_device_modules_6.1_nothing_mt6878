@@ -1,0 +1,235 @@
+name: "Build cpudvfs vendor module against GKI"
+
+# Builds the out-of-tree MediaTek cpufreq debug module
+# (drivers/misc/mediatek/cpufreq_lite) against the GKI kernel from
+# Unnho/android_kernel_6.1_nothing_mt6878 (branch droidspaces-support).
+#
+# The vendor repo is a device-modules overlay, not a full kernel, so the GKI
+# kernel is checked out into ./gki and used as KDIR. The cpudvfs module is
+# then built as an external module against that kernel.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cpu-oc-experimental
+      - lineage-24.0-tetris
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build cpudvfs.ko (arm64, GKI)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    env:
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros,include_file_ctime,include_file_mtime
+      CCACHE_NOHASHDIR: "true"
+
+    steps:
+      - name: Checkout vendor repo (self)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      - name: Checkout GKI kernel
+        uses: actions/checkout@v4
+        with:
+          repository: Unnho/android_kernel_6.1_nothing_mt6878
+          ref: droidspaces-support
+          path: gki
+          fetch-depth: 1
+          submodules: false
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          echo "Disk usage before cleanup:"
+          df -h
+          sudo rm -rf /usr/share/dotnet || true
+          sudo rm -rf /usr/local/lib/android || true
+          sudo rm -rf /usr/local/lib/android/sdk || true
+          sudo rm -rf /opt/ghc || true
+          sudo rm -rf /opt/hostedtoolcache/CodeQL || true
+          sudo rm -rf /usr/local/share/boost || true
+          sudo rm -rf /usr/local/graalvm || true
+          sudo rm -rf /usr/local/.ghcup || true
+          sudo rm -rf /opt/az || true
+          sudo rm -rf /usr/share/swift || true
+          sudo rm -rf /usr/local/share/chromium || true
+          sudo rm -rf /usr/local/share/powershell || true
+          sudo rm -rf /usr/local/lib/node_modules || true
+          sudo rm -rf /opt/microsoft || true
+          sudo apt-get clean
+          echo "Disk usage after cleanup:"
+          df -h
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          sudo -E apt-get update
+          sudo -E apt-get install -y --no-install-recommends \
+            bc \
+            bison \
+            flex \
+            libelf-dev \
+            libssl-dev \
+            dwarves \
+            cpio \
+            rsync \
+            zip \
+            unzip \
+            xz-utils \
+            ca-certificates \
+            curl \
+            python3 \
+            perl \
+            openssl \
+            ccache \
+            gcc-aarch64-linux-gnu \
+            binutils-aarch64-linux-gnu
+          sudo apt-get clean
+
+      - name: Cache AOSP clang r596125
+        id: clang-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/clang-r596125
+          key: clang-r596125-v1
+
+      - name: Download AOSP clang r596125
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          CLANG_DIR="$HOME/clang-r596125"
+          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/mirror-goog-main-llvm-toolchain-source/clang-r596125.tar.gz"
+          rm -rf "$CLANG_DIR"
+          mkdir -p "$CLANG_DIR"
+          curl -fsSL --retry 5 --retry-delay 5 --max-time 1200 \
+            "$CLANG_URL" -o "$HOME/clang-r596125.tar.gz"
+          tar -xzf "$HOME/clang-r596125.tar.gz" -C "$CLANG_DIR"
+          rm -f "$HOME/clang-r596125.tar.gz"
+          test -x "$CLANG_DIR/bin/clang"
+
+      - name: Add clang to PATH
+        run: |
+          set -euo pipefail
+          echo "$HOME/clang-r596125/bin" >> "$GITHUB_PATH"
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ runner.os }}-
+
+      - name: Restore GKI build dir
+        uses: actions/cache@v4
+        with:
+          path: gki/out
+          key: kernel-out-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            kernel-out-${{ runner.os }}-
+
+      - name: Show toolchain versions
+        run: |
+          set -euo pipefail
+          which clang
+          clang --version
+          ld.lld --version
+          which ccache
+          ccache --version | head -3
+          df -h
+
+      - name: Prepare GKI kernel (defconfig + Image.gz + modules)
+        run: |
+          set -euo pipefail
+          make -C gki O="$PWD/gki/out" ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- gki_defconfig \
+            2>&1 | tee build-kernel.log
+          make -C gki O="$PWD/gki/out" ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CC="ccache clang" -j"$(nproc)" Image.gz modules \
+            2>&1 | tee -a build-kernel.log
+          ls -l gki/out/arch/arm64/boot/Image.gz
+          ls -l gki/out/Module.symvers
+
+      - name: Build patched cpudvfs external module
+        run: |
+          set -euo pipefail
+
+          # The vendor module includes <linux/soc/mediatek/mtk_tinysys_ipi.h>
+          # (via ../mcupm/include/mcupm_ipi_id.h). That header lives in the
+          # full Android/vendor tree, not in this GKI kernel. The module only
+          # needs the two struct names from that header, so provide a minimal
+          # forward-declaration shim on the include path. This does not change
+          # the module code or the OC patch behaviour.
+          mkdir -p ci-include/linux/soc/mediatek
+          cat > ci-include/linux/soc/mediatek/mtk_tinysys_ipi.h <<'EOF'
+          /* Minimal CI shim for the GKI external-module build.
+           * The real header lives in the full MediaTek vendor tree. cpufreq-dbg-lite.c
+           * only needs these type names for the mcupm header declarations.
+           */
+          #ifndef _LINUX_SOC_MEDIATEK_MTK_TINYSYS_IPI_H
+          #define _LINUX_SOC_MEDIATEK_MTK_TINYSYS_IPI_H
+          struct mtk_mbox_device;
+          struct mtk_ipi_device;
+          #endif
+          EOF
+
+          make -C gki O="$PWD/gki/out" ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            M="$PWD/drivers/misc/mediatek/cpufreq_lite" \
+            CONFIG_MEDIATEK_CPUFREQ_DEBUG_LITE=m \
+            CC="ccache clang" \
+            KCFLAGS="-I$PWD/ci-include" \
+            -j"$(nproc)" modules \
+            2>&1 | tee module-build.log
+
+          echo "=== module build outputs ==="
+          find drivers/misc/mediatek/cpufreq_lite -maxdepth 1 -type f \
+            \( -name '*.ko' -o -name '*.o' -o -name '*.mod' -o -name '*.mod.c' \
+               -o -name 'modules.order' -o -name 'Module.symvers' \) -ls || true
+          find gki/out -name 'cpudvfs.ko' -o -name 'cpufreq-dbg-lite.ko' 2>/dev/null || true
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -uo pipefail
+          mkdir -p artifact
+          for f in \
+            drivers/misc/mediatek/cpufreq_lite/*.ko \
+            drivers/misc/mediatek/cpufreq_lite/*.mod \
+            drivers/misc/mediatek/cpufreq_lite/*.mod.c \
+            drivers/misc/mediatek/cpufreq_lite/modules.order \
+            drivers/misc/mediatek/cpufreq_lite/Module.symvers; do
+            [ -e "$f" ] && cp -a "$f" artifact/ || true
+          done
+          # Keep the kernel Module.symvers too (useful to reproduce modpost).
+          [ -e gki/out/Module.symvers ] && cp -a gki/out/Module.symvers artifact/kernel-Module.symvers || true
+          ls -la artifact || true
+          df -h
+
+      - name: Upload module artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpudvfs-module-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            artifact/
+            module-build.log
+            build-kernel.log
